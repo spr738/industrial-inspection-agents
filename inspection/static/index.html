@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InspectFlow</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101820;color:#e5edf5;font:15px system-ui,sans-serif}header{border-bottom:1px solid #344453;padding:24px 5%;display:flex;align-items:center;justify-content:space-between}h1,h2,h3,p{margin:0 0 12px}h1{font-size:28px}small,.muted{color:#a8b9c9}main{max-width:1200px;margin:auto;padding:28px 24px}.grid{display:grid;grid-template-columns:260px 1fr;gap:20px}.panel{background:#182530;border:1px solid #344453;border-radius:14px;padding:20px;margin-bottom:16px}button,.upload{border:0;border-radius:8px;padding:10px 15px;font:inherit;cursor:pointer;background:#59d9c1;color:#10201d;font-weight:650}button:disabled{opacity:.5;cursor:default}.upload{display:inline-block;background:#304351;color:white;margin-top:10px}input[type=file]{display:none}input,textarea{background:#101820;color:#e5edf5;border:1px solid #465a6b;border-radius:7px;padding:10px;font:inherit;width:100%}.history{display:block;width:100%;text-align:left;margin:7px 0;background:#263845;color:#e5edf5;font-weight:400}.history.active{outline:2px solid #59d9c1}.stage{position:relative;line-height:0;display:inline-block;width:100%;max-width:760px;background:#0c1218;border-radius:8px;overflow:hidden}.stage img{width:100%;display:block}.box{position:absolute;border:2px solid #ffb454;background:#ffb45422;pointer-events:none}.badge{display:inline-block;border:1px solid #497567;border-radius:20px;padding:4px 10px;color:#80e4cd;font-size:12px}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.item{padding:12px 0;border-top:1px solid #344453}.error{color:#ffb4a7;white-space:pre-wrap}.secondary{background:#304351;color:#e5edf5}ul{padding-left:20px}.empty{padding:48px 0;color:#a8b9c9}@media(max-width:760px){.grid{grid-template-columns:1fr}header{padding:16px}}
+</style>
+<header><div><h1>InspectFlow</h1><small>Industrial image review workspace</small></div><span class="badge">Local prototype</span></header>
+<main>
+<div class="grid">
+<aside>
+<section class="panel"><h2>New inspection</h2><p class="muted">Analyze a sample or upload an 8-bit PNG.</p>
+<button id="demo">Run sample</button><label class="upload">Upload PNG<input id="file" type="file" accept="image/png"></label>
+<p id="error" class="error" role="status"></p></section>
+<section class="panel"><h2>History</h2><div id="history" class="muted">No inspections yet.</div></section>
+</aside>
+<article id="detail" class="panel"><div class="empty">Run the sample to explore the inspection workflow.</div></article>
+</div>
+<p class="muted">Research prototype. Findings require qualified human review.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let selected=null;
+function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
+async function api(path,options){const r=await fetch(path,options);const data=await r.json();if(!r.ok)throw Error(data.error||'Request failed');return data}
+async function history(){const list=await api('/api/inspections');const root=$('history');root.replaceChildren();if(!list.length)root.textContent='No inspections yet.';for(const item of list){const b=el('button',new Date(item.created).toLocaleString()+' · '+item.decision,'history'+(selected===item.id?' active':''));b.onclick=()=>show(item);root.append(b)}}
+function show(item){
+ selected=item.id;const root=$('detail');root.replaceChildren();
+ root.append(el('h2','Inspection report'),el('p',item.report.summary),el('span',item.decision,'badge'));
+ const stage=el('div',undefined,'stage');stage.style.marginTop='16px';const img=el('img');img.src='/api/inspections/'+item.id+'/image';img.alt='Inspected surface';stage.append(img);
+ for(const f of item.report.findings){const b=el('div',undefined,'box');const [x,y,w,h]=f.box;Object.assign(b.style,{left:100*x/item.width+'%',top:100*y/item.height+'%',width:100*w/item.width+'%',height:100*h/item.height+'%'});stage.append(b)}root.append(stage);
+ root.append(el('h3','Candidate regions'));for(const f of item.report.findings)root.append(el('div',f.kind+' · '+f.area+' px · contrast '+f.contrast+' · box ['+f.box.join(', ')+']','item'));
+ root.append(el('h3','Retrieved guidance'));for(const g of item.report.references){const n=el('div',undefined,'item');n.append(el('strong',g.id+' · '+g.title),el('p',g.text,'muted'));root.append(n)}
+ root.append(el('h3','Agent trace'));for(const t of item.trace)root.append(el('div',t.agent+' — '+t.summary,'item'));
+ root.append(el('h3','Human review'));if(item.decision!=='pending'){root.append(el('p',item.note||'No note recorded.'));return}
+ const note=el('textarea');note.placeholder='Reviewer note';note.maxLength=2000;root.append(note);
+ const row=el('div',undefined,'row');for(const decision of ['approved','rejected']){const b=el('button',decision==='approved'?'Approve':'Reject',decision==='rejected'?'secondary':'');b.onclick=async()=>{try{const updated=await api('/api/inspections/'+item.id+'/review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision,note:note.value})});show(updated);await history()}catch(e){$('error').textContent=e.message}};row.append(b)}root.append(row)
+}
+async function run(path,body){$('error').textContent='';$('demo').disabled=true;try{const item=await api(path,{method:'POST',body});show(item);await history()}catch(e){$('error').textContent=e.message}finally{$('demo').disabled=false}}
+$('demo').onclick=()=>run('/api/demo');
+$('file').onchange=e=>{const f=e.target.files[0];if(f)run('/api/inspections',f);e.target.value=''};
+history().catch(e=>$('error').textContent=e.message);
+</script>
+</html>
